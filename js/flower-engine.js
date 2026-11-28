@@ -1,13 +1,10 @@
-/* Flower engine — see README.md. Loaded by index.html (standalone) and by
-   calendar.html (library mode, one import per plant). */
+/* Flower engine for the advent calendar (index.html).
+   Each import('./js/flower-engine.js?flower=<key>&slot=<name>') is a fresh
+   module instance that BUILDS one plant and exports it; the calendar owns the
+   renderer, camera, lights and hand tracking, and drives growth through
+   applyGrow / applyBloom. Every distinct URL = one more plant. */
 import * as THREE from 'three';
 import anime from 'animejs';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass }     from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { HandLandmarker, FilesetResolver } from
-  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
 
 /* =========================================================================
    TWEAKABLE PARAMETERS — everything you'd want to touch lives here.
@@ -190,27 +187,6 @@ const PARAMS = {
     arch:   { petalTilt: 55, recurve: 70,  petalSpin: 32, stamen: 0    }, // rotates open, petals arch
     full:   { petalTilt: 62, recurve: 112, petalSpin: 46, stamen: 1    }, // gentle down-curled tips + crown
     settle: { petalTilt: 58, recurve: 102, petalSpin: 42, stamen: 0.96 }, // relax
-  },
-
-  interaction: {
-    // the pinch is measured RELATIVE TO YOUR HAND SIZE (thumb-index gap
-    // divided by wrist-to-knuckle length), so it responds smoothly no
-    // matter how close you are to the camera
-    pinchRatioMin: 0.35,      // fingers touching
-    pinchRatioMax: 1.5,       // fingers fully spread
-    growFullAt: 0.75,         // grow reaches MAX at this pinch value (0..1)
-    // near-direct 1:1 tracking — the plant follows your fingers linearly;
-    // just enough smoothing to absorb hand-tracking jitter
-    smoothingSeconds: 0.09,
-    // LEFT hand pinching out = grow, RIGHT hand pinching out = bloom.
-    // If your camera setup reports hands backwards, flip this:
-    swapHands: false,
-  },
-
-  debug: {
-    enabled: true,            // start in debug mode (press D to toggle live hands)
-    growValue: 1.0,           // held fully grown
-    bloomCycleSeconds: 9,     // bud -> bloom -> bud
   },
 
   glow: {                     // UnrealBloom
@@ -1467,28 +1443,9 @@ function mergeInto(target, source) {
   }
 }
 
-// Two ways to run this file:
-//  - standalone (index.html): full page with renderer, webcam, HUD
-//  - library: import('./flower-engine.js?lib=1&flower=rose&slot=x') only
-//    BUILDS the plant and exports it; the importer owns renderer, camera and
-//    hands. Every distinct URL is a fresh module instance = one more plant.
-const engineParams = new URL(import.meta.url).searchParams;
-const LIB = engineParams.has('lib');
-const urlParams = LIB ? engineParams : new URLSearchParams(location.search);
-
-const requestedFlower = urlParams.get('flower');
+const requestedFlower = new URL(import.meta.url).searchParams.get('flower');
 const flowerKey = SPECIES[requestedFlower] ? requestedFlower : 'spiderlily';
 mergeInto(PARAMS, SPECIES[flowerKey].params);
-
-const flowerPicker = document.getElementById('flowerPicker');
-if (!LIB) {
-  for (const [key, species] of Object.entries(SPECIES)) {
-    flowerPicker.add(new Option(species.label, key, false, key === flowerKey));
-  }
-  flowerPicker.addEventListener('change', () => {
-    location.search = '?flower=' + flowerPicker.value;   // rebuild for the new species
-  });
-}
 
 /* =========================================================================
    BLOOM TIMELINE (anime.js) — the heart of the choreography.
@@ -1556,59 +1513,10 @@ function makeSeededRandom(seed) {
 }
 
 /* =========================================================================
-   RENDERER / SCENE
-   ========================================================================= */
-// corner layout: flowers use the full window (set a fraction here + CSS
-// heights to carve out a bottom camera band instead)
-const CAMERA_BAND_FRACTION = 0;
-const flowerViewHeight = () =>
-  Math.round(window.innerHeight * (1 - CAMERA_BAND_FRACTION));
-
-const scene = new THREE.Scene();          // library mode: built but never rendered
-scene.background = new THREE.Color(0x000000);
-let flowerCanvas, renderer, camera, orbitControls, composer, bloomPass;
-if (!LIB) {
-  flowerCanvas = document.getElementById('flowerCanvas');
-  renderer = new THREE.WebGLRenderer({ canvas: flowerCanvas, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.setSize(window.innerWidth, flowerViewHeight());
-
-
-  camera = new THREE.PerspectiveCamera(
-    PARAMS.camera.fov, window.innerWidth / flowerViewHeight(), 0.1, 100);
-  camera.position.set(...PARAMS.camera.position);
-  camera.lookAt(new THREE.Vector3(...PARAMS.camera.lookAt));
-
-  // drag to orbit, scroll to zoom, right-drag to pan
-  orbitControls = new OrbitControls(camera, flowerCanvas);
-  orbitControls.target.set(...PARAMS.camera.lookAt);
-  orbitControls.enableDamping = true;
-  orbitControls.dampingFactor = 0.08;
-  // slow turntable — pauses while you drag, resumes after
-  orbitControls.autoRotate = true;
-  orbitControls.autoRotateSpeed = 0.5;   // 2.0 = one full turn per 30s
-
-  composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
-  bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(window.innerWidth, flowerViewHeight()),
-    PARAMS.glow.strength, PARAMS.glow.radius, PARAMS.glow.threshold);
-  composer.addPass(bloomPass);
-
-  window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / flowerViewHeight();
-    camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, flowerViewHeight());
-    composer.setSize(window.innerWidth, flowerViewHeight());
-  });
-}
-
-/* =========================================================================
    PLANT — recursive branching skeleton. Dashed green lines; umbel flower
    heads sit on the final tips.
    ========================================================================= */
-const plantGroup = new THREE.Group();
-scene.add(plantGroup);
+const plantGroup = new THREE.Group();          // the calendar adds this to its scene
 
 const stemMaterial = new THREE.MeshStandardMaterial({
   color: PARAMS.plant.stemColor,
@@ -2525,11 +2433,6 @@ if (PARAMS.flowers.stayBud && PARAMS.flowers.budColors) {
   }
 }
 
-// lighting for the petals' standard material
-scene.add(new THREE.AmbientLight(0xffffff, 0.55));
-const keyLight = new THREE.DirectionalLight(0xffe0d0, 1.4);
-keyLight.position.set(2, 4, 5);
-scene.add(keyLight);
 
 /* =========================================================================
    LEAVES — optional peltate pads (lotus): round, the stalk joins the
@@ -2901,285 +2804,4 @@ function applyBloom(globalBloom) {
   }
 }
 
-/* =========================================================================
-   HAND TRACKING (MediaPipe) — pinch distance -> grow / bloom
-   Leftmost hand on screen = grow, rightmost = bloom.
-   ========================================================================= */
-const webcamVideo = document.getElementById('webcamVideo');
-let handLandmarker = null;
-let trackerStatus = 'loading…';   // shown in the HUD so failures are visible
-let handsDetected = 0;
-let leftHandSeen = false;    // user's physical left hand (grow)
-let rightHandSeen = false;   // user's physical right hand (bloom)
-const rawControl = { grow: 0, bloom: 0 };
-const smoothControl = { grow: 0, bloom: 0 };
-
-async function initWebcamAndHands() {
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: 1280, height: 720 } });
-    webcamVideo.srcObject = stream;
-    await webcamVideo.play().catch(() => {});   // some browsers need an explicit play
-  } catch (mediaError) {
-    trackerStatus = 'no camera (' + (mediaError?.name || 'error') + ')';
-    console.warn('webcam unavailable — staying in debug mode', mediaError);
-    return;
-  }
-  try {
-    const filesetResolver = await FilesetResolver.forVisionTasks(
-      'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
-    const trackerOptions = {
-      baseOptions: {
-        modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
-        delegate: 'GPU',
-      },
-      numHands: 2,
-      runningMode: 'VIDEO',
-    };
-    try {
-      handLandmarker = await HandLandmarker.createFromOptions(filesetResolver, trackerOptions);
-    } catch (gpuError) {
-      // GPU delegate fails on some machines/browsers — retry on CPU
-      console.warn('GPU delegate failed, retrying with CPU', gpuError);
-      trackerOptions.baseOptions.delegate = 'CPU';
-      handLandmarker = await HandLandmarker.createFromOptions(filesetResolver, trackerOptions);
-    }
-    trackerStatus = 'ready (' + trackerOptions.baseOptions.delegate + ')';
-  } catch (handError) {
-    trackerStatus = 'FAILED: ' + (handError?.message || handError).toString().slice(0, 60);
-    console.error('hand tracker failed to load — staying in debug mode', handError);
-  }
-}
-if (!LIB) initWebcamAndHands();
-
-// pinch openness 0..1, normalized by hand size so camera distance doesn't
-// matter: ratio = (thumb tip <-> index tip) / (wrist <-> middle knuckle)
-function computePinchValue(landmarks) {
-  const thumbTip = landmarks[4];
-  const indexTip = landmarks[8];
-  const wrist = landmarks[0];
-  const middleKnuckle = landmarks[9];
-  const pinchGap = Math.hypot(thumbTip.x - indexTip.x, thumbTip.y - indexTip.y);
-  const handScale = Math.hypot(
-    wrist.x - middleKnuckle.x, wrist.y - middleKnuckle.y);
-  if (handScale < 1e-5) return 0;
-  const pinchRatio = pinchGap / handScale;
-  const { pinchRatioMin, pinchRatioMax } = PARAMS.interaction;
-  return THREE.MathUtils.clamp(
-    (pinchRatio - pinchRatioMin) / (pinchRatioMax - pinchRatioMin), 0, 1);
-}
-
-/* ---- hand-tracking overlay: skeleton + pinch drawn over the camera ---- */
-const overlayCanvas = document.getElementById('handOverlay');
-const overlayContext = overlayCanvas?.getContext('2d');
-const HAND_CONNECTIONS = [
-  [0,1],[1,2],[2,3],[3,4],        // thumb
-  [0,5],[5,6],[6,7],[7,8],        // index
-  [5,9],[9,10],[10,11],[11,12],   // middle
-  [9,13],[13,14],[14,15],[15,16], // ring
-  [13,17],[17,18],[18,19],[19,20],// pinky
-  [0,17],                         // palm edge
-];
-
-function drawHandOverlay(handsFound, handednessList) {
-  if (webcamVideo.videoWidth === 0) return;
-  const overlayWidth = 640;
-  const overlayHeight = Math.round(
-    overlayWidth * webcamVideo.videoHeight / webcamVideo.videoWidth);
-  if (overlayCanvas.width !== overlayWidth ||
-      overlayCanvas.height !== overlayHeight) {
-    overlayCanvas.width = overlayWidth;
-    overlayCanvas.height = overlayHeight;
-  }
-  overlayContext.clearRect(0, 0, overlayWidth, overlayHeight);
-
-  // corner layout: the video isn't cropped, so the mapping is direct
-  const drawnWidth = overlayWidth;
-  const drawnHeight = overlayHeight;
-  const cropOffsetX = 0;
-  const cropOffsetY = 0;
-
-  for (let handIndex = 0; handIndex < handsFound.length; handIndex++) {
-    const landmarks = handsFound[handIndex];
-    const reportedLabel = handednessList[handIndex]?.[0]?.categoryName || '';
-    let isPhysicalLeft = reportedLabel === 'Right';
-    if (PARAMS.interaction.swapHands) isPhysicalLeft = !isPhysicalLeft;
-    const handColor = isPhysicalLeft ? '#43e97b' : '#ff4d6d';
-    // the video is mirrored on screen, so mirror x to match what you see
-    const toScreenX = (landmark) =>
-      cropOffsetX + (1 - landmark.x) * drawnWidth;
-    const toScreenY = (landmark) =>
-      cropOffsetY + landmark.y * drawnHeight;
-
-    // skeleton
-    overlayContext.globalAlpha = 0.75;
-    overlayContext.strokeStyle = handColor;
-    overlayContext.lineWidth = 2;
-    overlayContext.beginPath();
-    for (const [fromIdx, toIdx] of HAND_CONNECTIONS) {
-      overlayContext.moveTo(toScreenX(landmarks[fromIdx]), toScreenY(landmarks[fromIdx]));
-      overlayContext.lineTo(toScreenX(landmarks[toIdx]), toScreenY(landmarks[toIdx]));
-    }
-    overlayContext.stroke();
-
-    // joints
-    overlayContext.fillStyle = handColor;
-    for (const landmark of landmarks) {
-      overlayContext.beginPath();
-      overlayContext.arc(toScreenX(landmark), toScreenY(landmark), 3, 0, Math.PI * 2);
-      overlayContext.fill();
-    }
-
-    // the PINCH: thumb tip <-> index tip, gold, with the live value
-    const thumbTip = landmarks[4];
-    const indexTip = landmarks[8];
-    const pinchValue = computePinchValue(landmarks);
-    overlayContext.globalAlpha = 1;
-    overlayContext.strokeStyle = '#ffcf5e';
-    overlayContext.lineWidth = 4;
-    overlayContext.beginPath();
-    overlayContext.moveTo(toScreenX(thumbTip), toScreenY(thumbTip));
-    overlayContext.lineTo(toScreenX(indexTip), toScreenY(indexTip));
-    overlayContext.stroke();
-    for (const tipLandmark of [thumbTip, indexTip]) {
-      overlayContext.fillStyle = '#ffcf5e';
-      overlayContext.beginPath();
-      overlayContext.arc(toScreenX(tipLandmark), toScreenY(tipLandmark), 6, 0, Math.PI * 2);
-      overlayContext.fill();
-    }
-    const midX = (toScreenX(thumbTip) + toScreenX(indexTip)) / 2;
-    const midY = (toScreenY(thumbTip) + toScreenY(indexTip)) / 2 - 12;
-    const pinchLabel = `${isPhysicalLeft ? 'grow' : 'bloom'} ${pinchValue.toFixed(2)}`;
-    overlayContext.font = 'bold 18px monospace';
-    overlayContext.textAlign = 'center';
-    overlayContext.fillStyle = '#fff';
-    overlayContext.fillText(pinchLabel, midX, midY);
-  }
-}
-
-function readHands() {
-  if (!handLandmarker || webcamVideo.readyState < 2) {
-    handsDetected = 0; leftHandSeen = false; rightHandSeen = false; return;
-  }
-  let result;
-  try {
-    result = handLandmarker.detectForVideo(webcamVideo, performance.now());
-  } catch (detectError) {
-    // never let a detection hiccup kill the render loop
-    trackerStatus = 'detect error: ' + (detectError?.message || '').slice(0, 40);
-    handsDetected = 0; leftHandSeen = false; rightHandSeen = false; return;
-  }
-  const handsFound = result.landmarks || [];
-  const handednessList = result.handedness || result.handednesses || [];
-  handsDetected = handsFound.length;
-  leftHandSeen = false;
-  rightHandSeen = false;
-  drawHandOverlay(handsFound, handednessList);
-  if (handsFound.length === 0) return;
-
-  for (let handIndex = 0; handIndex < handsFound.length; handIndex++) {
-    const landmarks = handsFound[handIndex];
-    const pinchValue = computePinchValue(landmarks);
-
-    // MediaPipe labels handedness assuming a MIRRORED (selfie) image.
-    // We feed it the raw (unmirrored) webcam, so the label is flipped:
-    // reported "Right" = the user's physical LEFT hand, and vice versa.
-    const reportedLabel = handednessList[handIndex]?.[0]?.categoryName || '';
-    let isPhysicalLeft = reportedLabel === 'Right';
-    if (PARAMS.interaction.swapHands) isPhysicalLeft = !isPhysicalLeft;
-
-    if (isPhysicalLeft) {
-      rawControl.grow = pinchValue;    // LEFT hand -> grow
-      leftHandSeen = true;
-    } else {
-      rawControl.bloom = pinchValue;   // RIGHT hand -> bloom
-      rightHandSeen = true;
-    }
-  }
-}
-
-/* =========================================================================
-   MAIN LOOP
-   ========================================================================= */
-const hud = document.getElementById('hud');
-let debugEnabled = PARAMS.debug.enabled;
-let hudVisible = true;
-// null = auto-cycle; 0..1 = held at that value (?bloom=0.5 pins it on load)
-const bloomFromUrl = new URLSearchParams(location.search).get('bloom');
-let pinnedBloom = bloomFromUrl === null ? null : THREE.MathUtils.clamp(Number(bloomFromUrl) || 0, 0, 1);
-
-if (!LIB) {
-  window.PARAMS = PARAMS;         // tweak live from the browser console!
-  window.bloomState = bloomState; // watch the pose live
-  window.scenery = { scene, camera, plantGroup, flowerHeads };  // console debugging
-}
-
-if (!LIB) window.addEventListener('keydown', (keyEvent) => {
-  if (keyEvent.key === 'd' || keyEvent.key === 'D') debugEnabled = !debugEnabled;
-  if (keyEvent.key === 'h' || keyEvent.key === 'H') {
-    hudVisible = !hudVisible;
-    hud.style.display = hudVisible ? 'block' : 'none';
-  }
-  // pin the debug bloom at a phase for tweaking: 1=bud 2=arch 3=full 0=cycle
-  if (keyEvent.key === '1') pinnedBloom = 0;
-  if (keyEvent.key === '2') pinnedBloom = 0.42;
-  if (keyEvent.key === '3') pinnedBloom = 1;
-  if (keyEvent.key === '0') pinnedBloom = null;
-});
-
-const clock = new THREE.Clock();
-let lastHandRead = 0;
-
-
-function animate() {
-  requestAnimationFrame(animate);
-  const deltaSeconds = Math.min(clock.getDelta(), 0.5);
-  const elapsedSeconds = clock.getElapsedTime();
-
-  // track hands even in debug mode so the overlay always shows what
-  // MediaPipe sees (control values only apply in live mode)
-  if (elapsedSeconds - lastHandRead > 1 / 30) {
-    readHands();
-    lastHandRead = elapsedSeconds;
-  }
-
-  let targetGrow, targetBloom;
-  if (debugEnabled) {
-    targetGrow = PARAMS.debug.growValue;
-    targetBloom = pinnedBloom !== null ? pinnedBloom :
-      0.5 - 0.5 * Math.cos(
-        (elapsedSeconds / PARAMS.debug.bloomCycleSeconds) * Math.PI * 2);
-  } else {
-    // grow hits max at growFullAt (e.g. 0.75) so you don't need a full spread
-    targetGrow = THREE.MathUtils.clamp(
-      rawControl.grow / PARAMS.interaction.growFullAt, 0, 1);
-    targetBloom = rawControl.bloom;
-  }
-
-  // lag filter — time-based, so any framerate feels the same
-  const alpha = 1 - Math.exp(-deltaSeconds / PARAMS.interaction.smoothingSeconds);
-  smoothControl.grow += (targetGrow - smoothControl.grow) * alpha;
-  smoothControl.bloom += (targetBloom - smoothControl.bloom) * alpha;
-
-  applyGrow(smoothControl.grow);
-  applyBloom(smoothControl.bloom);
-
-  plantGroup.rotation.z = Math.sin(elapsedSeconds * 0.3) * 0.02;
-
-  orbitControls.update();
-  composer.render();
-
-  if (hudVisible) {
-    hud.textContent =
-      `flower: ${SPECIES[flowerKey].label}\n` +
-      `mode:  ${debugEnabled ? (pinnedBloom !== null ? 'DEBUG (pinned)' : 'DEBUG (auto-cycle)') : 'LIVE HANDS'}` +
-      `   [D] toggle  [H] hide  [1/2/3] pin  [0] cycle  drag=orbit\n` +
-      `grow:  ${smoothControl.grow.toFixed(2)}  (left hand)\n` +
-      `bloom: ${smoothControl.bloom.toFixed(2)}  (right hand — ${bloomStageName(smoothControl.bloom)})\n` +
-      `hands: L${leftHandSeen ? '✓' : '·'} R${rightHandSeen ? '✓' : '·'}  tracker: ${trackerStatus}`;
-  }
-}
-if (!LIB) animate();
-
-// library mode: the importer adds plantGroup to its own scene and drives it
 export { plantGroup, applyGrow, applyBloom, PARAMS, SPECIES };
