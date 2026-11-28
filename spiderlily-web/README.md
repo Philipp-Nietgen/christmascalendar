@@ -19,6 +19,15 @@ python3 -m http.server 8642
 
 (Any static server works. Camera + hand tracking require http://localhost or https.)
 
+## Flowers
+
+Pick the flower from the menu at the top left: spider lily, sacred lotus, white rose,
+sunflower, amaryllis, dahlia, rhododendron, hydrangea, gypsophila, gerbera,
+bird of paradise, daffodil, double lily, hollyhock, camellia, orchid, jasmine, red anthurium,
+aster, allium, red hibiscus, gladiolus, anemone, black-eyed Susan, delphinium or lilac. You can also
+link straight to one with `?flower=lotus`. Add `&bloom=0.5` to pin the bloom at that
+value. Each species is an entry in the `SPECIES` table that overrides `PARAMS`.
+
 ## Interaction
 
 - **Left hand** — pinch out (spread thumb + index) = **grow** the plant
@@ -51,7 +60,7 @@ python3 -m http.server 8642
 
 ## Tweaking
 
-Everything lives in the `PARAMS` object at the top of `index.html` —
+Everything lives in the `PARAMS` object at the top of `flower-engine.js` —
 plant shape, petal count/recurve/ripple, stamen count/length/emergence,
 colors, glow, pinch ranges, camera framing. Each value is commented.
 
@@ -66,7 +75,12 @@ PARAMS.glow.strength = 1.6       // some values apply immediately
 (Structural values like counts/seed need a reload; per-frame values like
 glow, tilt angles, and emergence thresholds apply live.)
 
-## Structure of index.html
+## Structure of flower-engine.js
+
+`index.html` is just the page shell; all code lives in `flower-engine.js`.
+`calendar.html` (the advent calendar) imports the same file in library mode
+(`flower-engine.js?lib=1&flower=<key>&slot=<name>`), once per plant, and drives
+the exported `plantGroup`, `applyGrow` and `applyBloom` itself.
 
 1. `PARAMS` — all tweakables, including `bloomPoses` (the key poses of the
    bloom choreography: bud / lift / arch / full / settle)

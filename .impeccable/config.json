@@ -1,0 +1,62 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "spiderlily-web/calendar.html"
+        ],
+        "createdAt": "2026-11-28T13:40:07.500Z",
+        "reason": "Claude: project CLAUDE.md makes glowing flowers on black the core look (candlelit advent scene)"
+      },
+      {
+        "rule": "clipped-overflow-container",
+        "value": "*",
+        "files": [
+          "spiderlily-web/calendar.html"
+        ],
+        "createdAt": "2026-11-28T13:40:08.033Z",
+        "reason": "Claude: full-screen scene layers are meant to clip at the viewport, no popovers inside"
+      },
+      {
+        "rule": "buried-raster",
+        "value": "*",
+        "files": [
+          "spiderlily-web/calendar.html"
+        ],
+        "createdAt": "2026-11-28T14:09:30.587Z",
+        "reason": "Claude: background starts at opacity 0 only for the intro fade-in, then is fully visible"
+      },
+      {
+        "rule": "radial-halo",
+        "value": "*",
+        "files": [
+          "spiderlily-web/calendar.html"
+        ],
+        "createdAt": "2026-11-28T14:09:31.171Z",
+        "reason": "Claude: warm glow behind door insides and the unwrap stage is the candlelit look the project's CLAUDE.md asks for"
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "spiderlily-web/calendar.html"
+        ],
+        "createdAt": "2026-11-28T15:36:40.928Z",
+        "reason": "Claude: dark meadow text sits on the light meadow.jpg image the static check can't see; verified readable in a 1440x900 screenshot"
+      },
+      {
+        "rule": "bounce-easing",
+        "value": "cubic-bezier(.3, 1.35, .5, 1)",
+        "files": [
+          "spiderlily-web/calendar.html"
+        ],
+        "createdAt": "2026-11-28T16:27:57.660Z",
+        "reason": "Claude: playful overshoot on the gift walls falling open is deliberate cartoon motion for the unwrap scene"
+      }
+    ]
+  }
+}
