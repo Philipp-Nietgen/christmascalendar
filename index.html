@@ -105,13 +105,14 @@
   body.ready #toGarden { opacity: 1; pointer-events: auto; transition-delay: .8s; }
 
   /* ---------- shared 3D stage (one WebGL canvas for the door flower and the meadow) ---------- */
-  #revealBg { position: fixed; inset: 0; z-index: 6; background: radial-gradient(ellipse at 50% 60%, #140a18, #030208 75%);
+  #revealBg { position: fixed; inset: 0; z-index: 6; background: #0c1220 url(assets/backgrounds/forest.jpg) center / cover no-repeat;
               animation: fadeIn 1s ease; }
   @keyframes fadeIn { from { opacity: 0; } }
-  /* black = see-through: the flowers are the only light, laid over whatever is behind */
-  #stage { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 7; mix-blend-mode: screen; pointer-events: none;
+  /* transparent canvas over the picture behind it (forest for the door flower, meadow for the garden) */
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 7; pointer-events: none;
            animation: fadeIn 1.2s ease; }
   #stage.interactive { pointer-events: auto; cursor: grab; touch-action: none; }
+  #stage.interactive:active { cursor: grabbing; }
   #snow { position: fixed; inset: 0; z-index: 8; pointer-events: none; }
 
   /* ---------- the door scene ---------- */
@@ -173,8 +174,6 @@
 
   /* ---------- garden (meadow) ---------- */
   #garden { position: fixed; inset: 0; background: #eef1f0 url(assets/backgrounds/meadow.jpg) center bottom / cover no-repeat; }
-  /* bright picture: real transparency here instead of the black-is-see-through blend */
-  #stage.interactive { mix-blend-mode: normal; }
   #gardenUI { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
   #gardenUI > * { pointer-events: auto; }
   #bedHint { position: absolute; left: 0; right: 0; top: 42%; text-align: center; margin: 0; padding: 0 20px;
@@ -251,9 +250,7 @@
 
 <script type="module">
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 /* =========================================================================
    CONFIG — change these. Flowers are keys of SPECIES in js/flower-engine.js.
@@ -262,9 +259,9 @@ const CONFIG = {
   year: 2026,
   forWhom: 'for Nadège ♥',
   // one flower per day, 1 → 24 (amaryllis is the Christmas flower)
-  flowers: ['spiderlily', 'anemone', 'jasmine', 'sunflower', 'hydrangea', 'rose',
-            'orchid', 'daffodil', 'dahlia', 'lilac', 'gerbera', 'camellia',
-            'hibiscus', 'delphinium', 'lotus', 'aster', 'anthurium', 'gladiolus',
+  flowers: ['dahlia', 'allium', 'jasmine', 'sunflower', 'hydrangea', 'hibiscus',
+            'orchid', 'daffodil', 'spiderlily', 'lilac', 'gerbera', 'camellia',
+            'rose', 'delphinium', 'lotus', 'aster', 'gypsophila', 'gladiolus',
             'blackeyedsusan', 'rhododendron', 'strelitzia', 'hollyhock', 'roselily', 'amaryllis'],
   // your little note for each day, shown under the flower ('' = no note)
   messages: {
@@ -335,7 +332,9 @@ const opened = new Set(store.get('opened', []));
 const snapCache = {};
 const snapOf = (day) => snapCache[day] ?? (snapCache[day] = store.get('snap:' + day, null));
 function saveSnap(day, snap) { snapCache[day] = snap; store.set('snap:' + day, snap); }
-let meadow = store.get('meadow', []);            // [{ day, x, z }] in world units
+let meadow = store.get('meadow', []);            // [{ id, day, x, z }] in world units; a day can be planted many times
+meadow.forEach((e, i) => { e.id ??= i + 1; });   // older saves had no ids
+const newId = () => Math.max(0, ...meadow.map((e) => e.id)) + 1;
 const saveMeadow = () => store.set('meadow', meadow);
 
 function seeded(seed) {
@@ -439,8 +438,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
 
 function makeScene() {
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x000000);
+  const scene = new THREE.Scene();                // no background: the picture behind the canvas shows through
   scene.add(new THREE.AmbientLight(0xffffff, 0.55));
   const keyLight = new THREE.DirectionalLight(0xffe0d0, 1.4);
   keyLight.position.set(2, 4, 5);
@@ -449,7 +447,6 @@ function makeScene() {
 }
 const revealScene = makeScene();
 const gardenScene = makeScene();
-gardenScene.background = null;                   // transparent: the meadow picture shows through
 // soft contact shadow so each plant stands IN the snow of the picture
 const shadowTexture = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -461,15 +458,13 @@ const shadowTexture = (() => {
 const shadowGeometry = new THREE.PlaneGeometry(2.2, 1.3).rotateX(-Math.PI / 2);
 const shadowMaterial = new THREE.MeshBasicMaterial({ map: shadowTexture, transparent: true, depthWrite: false });
 
-const composer = new EffectComposer(renderer);
-const renderPass = new RenderPass(revealScene, camera);
-composer.addPass(renderPass);
-const glowPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 1.1, 0.55, 0.12);
-composer.addPass(glowPass);
+// drag = rotate around the flower(s), wheel / pinch = zoom
+const controls = new OrbitControls(camera, stageCanvas);
+controls.enableDamping = true;
+controls.enablePan = false;
 
 function resizeStage() {
   renderer.setSize(innerWidth, innerHeight);
-  composer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
 }
@@ -477,15 +472,22 @@ let stageMode = null;                            // null | 'reveal' | 'garden'
 function setStage(mode) {
   stageMode = mode;
   stageCanvas.hidden = !mode;
-  stageCanvas.classList.toggle('interactive', mode === 'garden');
-  if (mode) { renderPass.scene = mode === 'reveal' ? revealScene : gardenScene; resizeStage(); }
+  stageCanvas.classList.toggle('interactive', !!mode);
+  if (mode) resizeStage();
 }
-function setView({ fov, position, lookAt }, glow) {
+// start view; rotate: drag turns around the door flower (the meadow stays put, zoom only)
+function setView({ fov, position, lookAt }, rotate = true) {
   camera.fov = fov ?? 45;
   camera.position.set(...position);
-  camera.lookAt(...lookAt);
+  controls.target.set(...lookAt);
   camera.updateProjectionMatrix();
-  glowPass.strength = glow.strength; glowPass.radius = glow.radius; glowPass.threshold = glow.threshold;
+  const dist = camera.position.distanceTo(controls.target);
+  controls.minDistance = dist * 0.45;
+  controls.maxDistance = dist * 1.6;
+  controls.enableRotate = rotate;
+  controls.minPolarAngle = 0.15;
+  controls.maxPolarAngle = Math.PI / 2 + 0.05;     // never under the ground
+  controls.update();
 }
 
 /* ---- plants ---- */
@@ -554,13 +556,12 @@ renderer.setAnimationLoop(() => {
   for (const holder of (stageMode === 'reveal' ? revealScene : gardenScene).children) {
     if (holder.userData.isHolder) holder.rotation.z = Math.sin(t * 0.3 + holder.userData.day) * 0.02;   // idle sway
   }
-  // meadow: plain render on transparent (glow would only grey a bright picture);
-  // door flower: on black with UnrealBloom, as the flower guidelines ask
-  if (stageMode === 'garden') renderer.render(gardenScene, camera); else composer.render();
+  controls.update();
+  renderer.render(stageMode === 'garden' ? gardenScene : revealScene, camera);
   if (snapshotFor) { saveSnap(snapshotFor, takeSnapshot()); snapshotFor = null; }
 });
 
-// small JPEG of the lit pixels (door insides + basket); black stays black on purpose
+// small JPEG of the flower's pixels (door insides + basket); the transparent rest turns black
 function takeSnapshot() {
   const src = renderer.domElement;
   const h = 360, w = Math.round(src.width / src.height * h);
@@ -953,7 +954,7 @@ function startFlower() {
   plant.holder.position.set(0, 0, 0);
   plant.holder.scale.setScalar(1);
   revealScene.add(plant.holder);
-  setView(plant.engine.PARAMS.camera, plant.engine.PARAMS.glow);
+  setView(plant.engine.PARAMS.camera);
   setStage('reveal');
   reveal.classList.add('flowering');
   plant.onDone = () => { snapshotFor = day; reveal.classList.add('done'); celebrate(actor); };
@@ -986,10 +987,9 @@ window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !reveal.hi
 // eye ~5 units above the snow, looking level: the plantable strip lands on the
 // snowfield at the bottom of the meadow picture (just above the basket)
 const GARDEN_VIEW = { fov: 45, position: [0, 3.2, 16.5], lookAt: [0, 3.2, 0] };
-const GARDEN_GLOW = { strength: 0, radius: 0, threshold: 1 };
 const MEADOW_X = [-7.5, 7.5], MEADOW_Z = [-5, 1];
 const tray = $('#tray');
-const meadowPlants = new Map();                  // day -> plant
+const meadowPlants = new Map();                  // entry id -> plant (each its own engine instance)
 
 // every species was framed by its own camera; scale so they read about equally tall
 function sizeOf(plant) {
@@ -998,8 +998,9 @@ function sizeOf(plant) {
   return clamp(7.2 / dist, 0.75, 1.3);
 }
 async function meadowPlant(entry) {
-  const plant = meadowPlants.get(entry.day) ?? await loadPlant(entry.day, 'garden');
-  meadowPlants.set(entry.day, plant);
+  const plant = meadowPlants.get(entry.id) ?? await loadPlant(entry.day, `g${entry.id}`);
+  plant.id = entry.id;
+  meadowPlants.set(entry.id, plant);
   entry.x = clamp(entry.x, ...MEADOW_X); entry.z = clamp(entry.z, ...MEADOW_Z);   // older saves used a wider strip
   const s = sizeOf(plant);
   plant.holder.scale.setScalar(s);
@@ -1015,7 +1016,7 @@ async function meadowPlant(entry) {
 
 async function enterGarden() {
   document.body.classList.add('in-garden');
-  setView(GARDEN_VIEW, GARDEN_GLOW);
+  setView(GARDEN_VIEW, false);
   setStage('garden');
   renderTray();
   const plants = await Promise.all(meadow.map(meadowPlant));
@@ -1029,13 +1030,12 @@ function leaveGarden() {
 }
 
 function renderTray() {
-  const planted = new Set(meadow.map((e) => e.day));
-  const days = [...opened].sort((a, b) => a - b).filter((d) => !planted.has(d));
+  const days = [...opened].sort((a, b) => a - b);  // every flower stays in the basket: plant it as often as she likes
   tray.innerHTML = days.map((d) => {
     const snap = snapOf(d);
     return `<button class="seed" data-day="${d}" title="${nameOf(d)}">${snap ? `<img src="${snap.url}" alt="${nameOf(d)}">`
       : `<span class="seed-name">${nameOf(d)}</span>`}<small>${d}</small></button>`;
-  }).join('') || `<p class="tray-empty">${opened.size ? 'Every flower is planted 🌸' : 'Open a door and your first flower will wait here'}</p>`;
+  }).join('') || '<p class="tray-empty">Open a door and your first flower will wait here</p>';
   $('#bedHint').hidden = meadow.length > 0 || days.length === 0;
 }
 
@@ -1050,7 +1050,7 @@ function freeSpot() {
   return best;
 }
 async function plantFlower(day, spot = freeSpot()) {
-  const entry = { day, ...spot };
+  const entry = { id: newId(), day, ...spot };
   meadow.push(entry);
   saveMeadow();
   renderTray();
@@ -1059,10 +1059,11 @@ async function plantFlower(day, spot = freeSpot()) {
   drive(plant, hands.state === 'failed' ? 'auto' : 'hands');
   ensureHands();
 }
-function unplant(day) {
-  meadow = meadow.filter((e) => e.day !== day);
+function unplant(id) {
+  meadow = meadow.filter((e) => e.id !== id);
   saveMeadow();
-  const plant = meadowPlants.get(day);
+  const plant = meadowPlants.get(id);
+  meadowPlants.delete(id);
   if (plant) { animating.delete(plant); gardenScene.remove(plant.holder); if (activePlant === plant) activePlant = null; }
   updateHandPanel();
   renderTray();
@@ -1090,6 +1091,10 @@ tray.addEventListener('pointerdown', (e) => {
   const seed = e.target.closest('.seed');
   if (seed) drag = { day: +seed.dataset.day, plant: null, x0: e.clientX, y0: e.clientY, ghost: null };
 });
+window.addEventListener('pointerdown', (e) => {   // capture: runs before the orbit controls see the press
+  if (e.target === stageCanvas) controls.enabled = !(stageMode === 'garden' && plantAt(e.clientX, e.clientY));
+}, { capture: true });
+window.addEventListener('pointerup', () => { controls.enabled = true; });
 stageCanvas.addEventListener('pointerdown', (e) => {
   const plant = stageMode === 'garden' && plantAt(e.clientX, e.clientY);
   if (plant) drag = { day: plant.day, plant, x0: e.clientX, y0: e.clientY, ghost: null };
@@ -1119,8 +1124,8 @@ window.addEventListener('pointerup', (e) => {
   stageCanvas.style.cursor = '';
   if (d.plant) {
     if (!d.ghost) return;
-    if (overTray(e.clientY)) return unplant(d.day);           // dragged back into the basket
-    Object.assign(meadow.find((x) => x.day === d.day), groundAt(e.clientX, e.clientY));
+    if (overTray(e.clientY)) return unplant(d.plant.id);      // dragged back into the basket
+    Object.assign(meadow.find((x) => x.id === d.plant.id), groundAt(e.clientX, e.clientY));
     return saveMeadow();
   }
   if (!d.ghost) return plantFlower(d.day);                    // a tap on the basket plants it
@@ -1130,7 +1135,7 @@ window.addEventListener('pointerup', (e) => {
 window.addEventListener('pointercancel', () => { if (drag?.ghost?.remove) drag.ghost.remove(); drag = null; });
 
 $('#regrow').addEventListener('click', () => {
-  const plants = meadow.map((e) => meadowPlants.get(e.day)).filter(Boolean);
+  const plants = meadow.map((e) => meadowPlants.get(e.id)).filter(Boolean);
   plants.forEach((plant) => { plant.grow = plant.bloom = 0; applyPlant(plant); });
   plants.forEach((plant, i) => drive(plant, 'auto', { delay: 0.3 + i * 0.8, speed: 1.5 }));
 });
