@@ -328,6 +328,12 @@ const store = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem('advent:' + key)) ?? fallback; } catch { return fallback; } },
   set(key, value) { try { localStorage.setItem('advent:' + key, JSON.stringify(value)); } catch {} },
 };
+// ?reset wipes this browser's progress (opened doors, door pictures, garden)
+if (new URLSearchParams(location.search).has('reset')) {
+  try { Object.keys(localStorage).filter((k) => k.startsWith('advent:')).forEach((k) => localStorage.removeItem(k)); } catch {}
+  const params = new URLSearchParams(location.search); params.delete('reset');
+  history.replaceState(null, '', location.pathname + (String(params) ? '?' + params : ''));
+}
 const opened = new Set(store.get('opened', []));
 const snapCache = {};
 const snapOf = (day) => snapCache[day] ?? (snapCache[day] = store.get('snap:' + day, null));
